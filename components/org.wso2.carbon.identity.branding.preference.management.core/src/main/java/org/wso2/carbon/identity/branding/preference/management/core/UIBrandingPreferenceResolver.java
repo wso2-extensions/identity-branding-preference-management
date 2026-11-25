@@ -115,4 +115,17 @@ public interface UIBrandingPreferenceResolver {
 
         throw new NotImplementedException("This functionality is not implemented.");
     }
+
+    /**
+     * This method is used to clear the application custom text preference resolver caches of
+     * the organization and all its children down the tree.
+     *
+     * @param currentTenantDomain Tenant domain where the cache needs to be cleared.
+     * @throws BrandingPreferenceMgtException if any error occurred.
+     */
+    default void clearAppCustomTextResolverCacheHierarchy(String currentTenantDomain)
+            throws BrandingPreferenceMgtException {
+
+        throw new NotImplementedException("This functionality is not implemented.");
+    }
 }

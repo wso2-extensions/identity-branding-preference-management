@@ -903,7 +903,7 @@ public class UIBrandingPreferenceResolverImpl implements UIBrandingPreferenceRes
             CompletableFuture.runAsync(() -> {
                 try {
                     clearCustomTextResolverCacheHierarchy(organizationManager, currentTenantDomain, resourceName,
-                            usernameInContext);
+                            usernameInContext, true);
                 } catch (BrandingPreferenceMgtServerException e) {
                     LOG.error("An error occurred while clearing custom text preference cache hierarchy", e);
                 }
@@ -911,9 +911,46 @@ public class UIBrandingPreferenceResolverImpl implements UIBrandingPreferenceRes
         }
     }
 
+    @Override
+    public void clearAppCustomTextResolverCacheHierarchy(String currentTenantDomain)
+            throws BrandingPreferenceMgtException {
+
+        /* App-level custom text changes do not affect the organization-level custom text resolution. Hence only the
+          app-level custom text resolver cache entries of the tenant and its child organizations are cleared. */
+        clearAppCustomTextResolverCache(currentTenantDomain);
+        OrganizationManager organizationManager =
+                BrandingResolverComponentDataHolder.getInstance().getOrganizationManager();
+        String organizationId = getOrganizationId();
+        if (organizationId == null) {
+            // If organization id is not available in the context, try to resolve it from tenant domain.
+            try {
+                organizationId = organizationManager.resolveOrganizationId(currentTenantDomain);
+            } catch (OrganizationManagementException e) {
+                if (LOG.isDebugEnabled()) {
+                    LOG.debug("Error occurred while resolving organization Id for tenant domain: "
+                            + currentTenantDomain, e);
+                }
+                return;
+            }
+        }
+        if (organizationId == null) {
+            return;
+        }
+        String usernameInContext = PrivilegedCarbonContext.getThreadLocalCarbonContext().getUsername();
+        // Shared applications in child organizations can resolve custom text from the ancestor applications.
+        CompletableFuture.runAsync(() -> {
+            try {
+                clearCustomTextResolverCacheHierarchy(organizationManager, currentTenantDomain, StringUtils.EMPTY,
+                        usernameInContext, false);
+            } catch (BrandingPreferenceMgtServerException e) {
+                LOG.error("An error occurred while clearing app custom text preference cache hierarchy", e);
+            }
+        }, executorService);
+    }
+
     private void clearCustomTextResolverCacheHierarchy(OrganizationManager organizationManager,
                                                        String currentTenantDomain, String resourceName,
-                                                       String usernameInContext)
+                                                       String usernameInContext, boolean clearOrgCustomTextCache)
             throws BrandingPreferenceMgtServerException {
 
         String cursor = null;
@@ -930,6 +967,9 @@ public class UIBrandingPreferenceResolverImpl implements UIBrandingPreferenceRes
                         String childTenantDomain = organizationManager.resolveTenantDomain(childOrganization.getId());
                         if (StringUtils.isNotBlank(childTenantDomain)) {
                             clearAppCustomTextResolverCache(childTenantDomain);
+                            if (!clearOrgCustomTextCache) {
+                                continue;
+                            }
                             if (StringUtils.isBlank(resourceName)) {
                                 // If resourceName is empty, clear all the custom text cache entries for the child org.
                                 clearCustomTextResolverCache(childTenantDomain);

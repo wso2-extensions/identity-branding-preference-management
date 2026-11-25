@@ -60,6 +60,7 @@ import org.wso2.carbon.identity.event.services.IdentityEventService;
 import org.wso2.carbon.identity.organization.management.application.OrgApplicationManager;
 import org.wso2.carbon.identity.organization.management.service.OrganizationManager;
 import org.wso2.carbon.identity.organization.management.service.exception.OrganizationManagementException;
+import org.wso2.carbon.identity.organization.management.service.model.BasicOrganization;
 import org.wso2.carbon.user.api.TenantManager;
 import org.wso2.carbon.user.api.UserRealmService;
 import org.wso2.carbon.user.core.UserStoreException;
@@ -73,6 +74,7 @@ import java.nio.charset.Charset;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +82,8 @@ import java.util.Map;
 import javax.sql.DataSource;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -87,6 +91,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.MockitoAnnotations.openMocks;
@@ -1103,6 +1108,30 @@ public class UIBrandingPreferenceResolverImplTest {
                     DEFAULT_LOCALE);
 
             verify(textCustomizedAppCache).clear(CHILD_ORG_ID);
+        }
+    }
+
+    @Test
+    public void testClearAppCustomTextResolverCacheHierarchyClearsOnlyAppCustomTextCache() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(PARENT_ORG_ID, PARENT_TENANT_ID, PARENT_ORG_ID);
+            BasicOrganization childOrganization = new BasicOrganization();
+            childOrganization.setId(CHILD_ORG_ID);
+            childOrganization.setCreated("2026-01-01T00:00:00Z");
+            when(organizationManager.getOrganizations(anyInt(), any(), any(), any(), any(), anyBoolean()))
+                    .thenReturn(Collections.singletonList(childOrganization))
+                    .thenReturn(Collections.emptyList());
+            when(organizationManager.resolveTenantDomain(CHILD_ORG_ID)).thenReturn(CHILD_ORG_ID);
+
+            brandingPreferenceResolver.clearAppCustomTextResolverCacheHierarchy(PARENT_ORG_ID);
+
+            verify(textCustomizedAppCache).clear(PARENT_ORG_ID);
+            // Child organizations are cleared asynchronously.
+            verify(textCustomizedAppCache, timeout(5000)).clear(CHILD_ORG_ID);
+            verify(textCustomizedOrgCache, never()).clear(anyString());
+            verify(textCustomizedOrgCache, never()).clearCacheEntry(any(), anyString());
         }
     }
 

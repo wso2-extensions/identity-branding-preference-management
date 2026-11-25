@@ -112,6 +112,7 @@ public class BrandingPreferenceManagerImplTest {
         BrandingPreferenceManagerComponentDataHolder.getInstance().setUiBrandingPreferenceResolver(resolver);
         doNothing().when(resolver).clearBrandingResolverCacheHierarchy(any(), any(), any());
         doNothing().when(resolver).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+        doNothing().when(resolver).clearAppCustomTextResolverCacheHierarchy(any());
 
         ConfigurationManager configurationManager = ConfigurationManagementUtils.getConfigurationManager();
         BrandingPreferenceManagerComponentDataHolder.getInstance().setConfigurationManager(configurationManager);
@@ -1055,7 +1056,9 @@ public class BrandingPreferenceManagerImplTest {
         brandingPreferenceManagerImpl.addCustomText(orgCT);
         // The same screen and locale can be customized for an application without conflicting with the org.
         brandingPreferenceManagerImpl.addCustomText(appCT);
-        verify(resolver, times(2)).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+        // Org custom text changes clear both caches, while app custom text changes clear only the app cache.
+        verify(resolver, times(1)).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+        verify(resolver, times(1)).clearAppCustomTextResolverCacheHierarchy(SUPER_TENANT_DOMAIN_NAME);
 
         CustomText retrievedAppCT = brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
                 SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN, DEFAULT_LOCALE);
@@ -1089,6 +1092,8 @@ public class BrandingPreferenceManagerImplTest {
                 DEFAULT_LOCALE);
         assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
                 .getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN, DEFAULT_LOCALE));
+        verify(resolver, times(2)).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+        verify(resolver, times(2)).clearAppCustomTextResolverCacheHierarchy(SUPER_TENANT_DOMAIN_NAME);
     }
 
     @Test
@@ -1107,7 +1112,8 @@ public class BrandingPreferenceManagerImplTest {
                     LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
 
             brandingPreferenceManagerImpl.deleteAllCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1);
-            verify(resolver, times(4)).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+            verify(resolver, times(4)).clearAppCustomTextResolverCacheHierarchy(SAMPLE_TENANT_DOMAIN_NAME_ABC);
+            verify(resolver, never()).clearCustomTextResolverCacheHierarchy(any(), any(), any());
 
             assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
                     .getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN, DEFAULT_LOCALE));
@@ -1138,6 +1144,7 @@ public class BrandingPreferenceManagerImplTest {
         assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
                 .deleteAllCustomText(APPLICATION_TYPE, null));
         verify(resolver, never()).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+        verify(resolver, never()).clearAppCustomTextResolverCacheHierarchy(any());
     }
 
     private CustomText buildCustomText(String type, String name, String screen, String locale, String file)

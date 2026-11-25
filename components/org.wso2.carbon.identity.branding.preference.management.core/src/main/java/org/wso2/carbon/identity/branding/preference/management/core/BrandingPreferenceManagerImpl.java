@@ -361,8 +361,8 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
         try (InputStream inputStream = new ByteArrayInputStream(preferencesJSON.getBytes(StandardCharsets.UTF_8))) {
             Resource customTextPreferenceResource = buildResource(resourceName, inputStream);
             getConfigurationManager().addResource(resourceType, customTextPreferenceResource);
-            getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain,
-                    customText.getScreen(), customText.getLocale());
+            clearCustomTextResolverCacheHierarchy(customText.getType(), tenantDomain, customText.getScreen(),
+                    customText.getLocale());
         } catch (ConfigurationManagementException e) {
             if (RESOURCE_ALREADY_EXISTS_ERROR_CODE.equals(e.getErrorCode())) {
                 if (LOG.isDebugEnabled()) {
@@ -473,7 +473,7 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
 
         try {
             getConfigurationManager().deleteResource(resourceType, resourceName);
-            getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain, screen, locale);
+            clearCustomTextResolverCacheHierarchy(type, tenantDomain, screen, locale);
         } catch (ConfigurationManagementException e) {
             throw handleServerException(ERROR_CODE_ERROR_DELETING_CUSTOM_TEXT_PREFERENCE, tenantDomain);
         }
@@ -542,9 +542,8 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
             for (String resourceName : appResourceNames) {
                 getConfigurationManager().deleteResource(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceName);
             }
-            // Clear all the custom text resolver cache entries of the current tenant domain and its children.
-            getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain, StringUtils.EMPTY,
-                    StringUtils.EMPTY);
+            // Clear the app custom text resolver cache entries of the current tenant domain and its children.
+            getUIBrandingPreferenceResolver().clearAppCustomTextResolverCacheHierarchy(tenantDomain);
         } catch (ConfigurationManagementException e) {
             throw handleServerException(ERROR_CODE_ERROR_BULK_DELETING_CUSTOM_TEXT_PREFERENCES, tenantDomain, e);
         }
@@ -552,6 +551,26 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
             LOG.debug("Custom text preferences of application: " + name + " in tenant: " + tenantDomain +
                     " deleted successfully.");
         }
+    }
+
+    /**
+     * Clear the custom text resolver caches affected by a custom text change. Application custom text changes only
+     * affect the application custom text resolution, while organization custom text changes affect both.
+     *
+     * @param type         Type of the changed custom text.
+     * @param tenantDomain Tenant domain of the changed custom text.
+     * @param screen       Screen of the changed custom text.
+     * @param locale       Locale of the changed custom text.
+     * @throws BrandingPreferenceMgtException if an error occurred while clearing the caches.
+     */
+    private void clearCustomTextResolverCacheHierarchy(String type, String tenantDomain, String screen,
+                                                       String locale) throws BrandingPreferenceMgtException {
+
+        if (APPLICATION_TYPE.equals(type)) {
+            getUIBrandingPreferenceResolver().clearAppCustomTextResolverCacheHierarchy(tenantDomain);
+            return;
+        }
+        getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain, screen, locale);
     }
 
     /**
