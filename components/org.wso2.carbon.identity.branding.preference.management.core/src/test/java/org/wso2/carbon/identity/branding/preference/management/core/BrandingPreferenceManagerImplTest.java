@@ -92,6 +92,7 @@ public class BrandingPreferenceManagerImplTest {
     public static final String SAMPLE_APPLICATION_ID_2 = "550e8400-e29b-41d4-a716-446655440001";
     public static final String SAMPLE_APPLICATION_ID_3 = "550e8400-e29b-41d4-a716-446655440002";
     public static final String LOGIN_SCREEN = "login";
+    public static final String COMMON_SCREEN = "common";
     public static final String FRENCH_LOCALE = "fr-FR";
 
     @Mock
@@ -1145,6 +1146,210 @@ public class BrandingPreferenceManagerImplTest {
                 .deleteAllCustomText(APPLICATION_TYPE, null));
         verify(resolver, never()).clearCustomTextResolverCacheHierarchy(any(), any(), any());
         verify(resolver, never()).clearAppCustomTextResolverCacheHierarchy(any());
+    }
+
+    @Test
+    public void testAddConflictingAppCustomText() throws Exception {
+
+        setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID);
+        CustomText appCT = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE,
+                "sample-text-customization-1.json");
+        brandingPreferenceManagerImpl.addCustomText(appCT);
+        try {
+            // Adding the same screen and locale again for the same application conflicts.
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                            DEFAULT_LOCALE, "sample-text-customization-2.json")));
+            // The existing custom text is not overwritten by the failed add.
+            Assert.assertEquals(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
+                    SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE).getPreference(), appCT.getPreference());
+        } finally {
+            brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+        }
+    }
+
+    @Test
+    public void testAppCustomTextIsStoredPerScreenAndLocale() throws Exception {
+
+        setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID);
+        CustomText loginEnglish = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                DEFAULT_LOCALE, "sample-text-customization-1.json");
+        CustomText loginFrench = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                FRENCH_LOCALE, "sample-text-customization-2.json");
+        CustomText commonEnglish = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, COMMON_SCREEN,
+                DEFAULT_LOCALE, "sample-text-customization-2.json");
+        brandingPreferenceManagerImpl.addCustomText(loginEnglish);
+        brandingPreferenceManagerImpl.addCustomText(loginFrench);
+        brandingPreferenceManagerImpl.addCustomText(commonEnglish);
+
+        // Each screen and locale combination is returned separately with its own identifiers.
+        CustomText retrievedLoginFrench = brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
+                SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, FRENCH_LOCALE);
+        Assert.assertEquals(retrievedLoginFrench.getPreference(), loginFrench.getPreference());
+        Assert.assertEquals(retrievedLoginFrench.getScreen(), LOGIN_SCREEN);
+        Assert.assertEquals(retrievedLoginFrench.getLocale(), FRENCH_LOCALE);
+        Assert.assertEquals(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                COMMON_SCREEN, DEFAULT_LOCALE).getPreference(), commonEnglish.getPreference());
+
+        // Deleting one locale of a screen keeps the other locale and the other screens.
+        brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                DEFAULT_LOCALE);
+        assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                .getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE));
+        Assert.assertNotNull(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                LOGIN_SCREEN, FRENCH_LOCALE));
+        Assert.assertNotNull(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                COMMON_SCREEN, DEFAULT_LOCALE));
+
+        brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                FRENCH_LOCALE);
+        brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, COMMON_SCREEN,
+                DEFAULT_LOCALE);
+    }
+
+    @Test
+    public void testReplaceAppCustomTextKeepsOtherApplications() throws Exception {
+
+        setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID);
+        CustomText app1CT = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN, DEFAULT_LOCALE,
+                "sample-text-customization-1.json");
+        CustomText app2CT = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_2, LOGIN_SCREEN, DEFAULT_LOCALE,
+                "sample-text-customization-1.json");
+        brandingPreferenceManagerImpl.addCustomText(app1CT);
+        brandingPreferenceManagerImpl.addCustomText(app2CT);
+        try {
+            CustomText newApp1CT = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN,
+                    DEFAULT_LOCALE, "sample-text-customization-2.json");
+            brandingPreferenceManagerImpl.replaceCustomText(newApp1CT);
+
+            Assert.assertEquals(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
+                    SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN, DEFAULT_LOCALE).getPreference(), newApp1CT.getPreference());
+            // The custom text of the other application with the same screen and locale is unchanged.
+            Assert.assertEquals(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
+                    SAMPLE_APPLICATION_ID_2, LOGIN_SCREEN, DEFAULT_LOCALE).getPreference(), app2CT.getPreference());
+        } finally {
+            brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+            brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_2, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+        }
+    }
+
+    @Test
+    public void testReplaceAndDeleteNotExistingAppCustomText() throws Exception {
+
+        setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID);
+        CustomText appCT = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE,
+                "sample-text-customization-1.json");
+
+        assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                .replaceCustomText(appCT));
+        assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                .deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE));
+        // Failed operations do not clear any cache.
+        verify(resolver, never()).clearAppCustomTextResolverCacheHierarchy(any());
+        verify(resolver, never()).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+    }
+
+    @Test
+    public void testOrgCustomTextDoesNotSatisfyAppCustomTextLookup() throws Exception {
+
+        setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+        brandingPreferenceManagerImpl.addCustomText(buildCustomText(ORGANIZATION_TYPE,
+                SAMPLE_TENANT_DOMAIN_NAME_ABC, LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+        try {
+            // Get returns only the custom text stored for the application, without falling back to the org.
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE));
+        } finally {
+            brandingPreferenceManagerImpl.deleteCustomText(ORGANIZATION_TYPE, SAMPLE_TENANT_DOMAIN_NAME_ABC,
+                    LOGIN_SCREEN, DEFAULT_LOCALE);
+        }
+    }
+
+    @Test
+    public void testAppCustomTextIsIsolatedBetweenTenants() throws Exception {
+
+        setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+        brandingPreferenceManagerImpl.addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+        try {
+            setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID);
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .getCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE));
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE));
+        } finally {
+            setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+            brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+        }
+    }
+
+    @Test
+    public void testDeleteAllCustomTextWithOrgTypeKeepsAppCustomText() throws Exception {
+
+        setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+        brandingPreferenceManagerImpl.addCustomText(buildCustomText(ORGANIZATION_TYPE,
+                SAMPLE_TENANT_DOMAIN_NAME_ABC, LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+        brandingPreferenceManagerImpl.addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-2.json"));
+        try {
+            // Reverting the org branding deletes the org custom text only.
+            brandingPreferenceManagerImpl.deleteAllCustomText(ORGANIZATION_TYPE, SAMPLE_TENANT_DOMAIN_NAME_ABC);
+
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .getCustomText(ORGANIZATION_TYPE, SAMPLE_TENANT_DOMAIN_NAME_ABC, LOGIN_SCREEN, DEFAULT_LOCALE));
+            Assert.assertNotNull(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
+                    SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE));
+            verify(resolver, times(2)).clearCustomTextResolverCacheHierarchy(any(), any(), any());
+        } finally {
+            brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+        }
+    }
+
+    @Test
+    public void testDeleteAllAppCustomTextWhenApplicationHasNoCustomText() throws Exception {
+
+        try (MockedStatic<OrganizationManagementUtil> organizationManagementUtil =
+                     mockStatic(OrganizationManagementUtil.class)) {
+            organizationManagementUtil.when(() -> OrganizationManagementUtil.isOrganization(anyString()))
+                    .thenReturn(false);
+            setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+
+            // No application custom text exists in the tenant.
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .deleteAllCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3));
+
+            // Only another application has custom text.
+            brandingPreferenceManagerImpl.addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1,
+                    LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+            try {
+                assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                        .deleteAllCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3));
+                Assert.assertNotNull(brandingPreferenceManagerImpl.getCustomText(APPLICATION_TYPE,
+                        SAMPLE_APPLICATION_ID_1, LOGIN_SCREEN, DEFAULT_LOCALE));
+                // Only the add cleared the cache.
+                verify(resolver, times(1)).clearAppCustomTextResolverCacheHierarchy(SAMPLE_TENANT_DOMAIN_NAME_ABC);
+            } finally {
+                brandingPreferenceManagerImpl.deleteAllCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_1);
+            }
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextDelegatesToResolver() throws Exception {
+
+        setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID);
+        CustomText resolved = buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                DEFAULT_LOCALE, "sample-text-customization-1.json");
+        when(resolver.resolveCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN, DEFAULT_LOCALE))
+                .thenReturn(resolved);
+
+        Assert.assertSame(brandingPreferenceManagerImpl.resolveCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                LOGIN_SCREEN, DEFAULT_LOCALE), resolved);
     }
 
     private CustomText buildCustomText(String type, String name, String screen, String locale, String file)
