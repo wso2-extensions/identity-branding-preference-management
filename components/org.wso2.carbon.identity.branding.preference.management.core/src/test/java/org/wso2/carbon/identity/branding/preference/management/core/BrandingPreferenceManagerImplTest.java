@@ -56,9 +56,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -75,6 +77,7 @@ import static org.testng.Assert.assertThrows;
 import static org.wso2.carbon.base.MultitenantConstants.SUPER_TENANT_DOMAIN_NAME;
 import static org.wso2.carbon.base.MultitenantConstants.SUPER_TENANT_ID;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.DEFAULT_LOCALE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ORGANIZATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCE_ALREADY_EXISTS_ERROR_CODE;
@@ -1350,6 +1353,108 @@ public class BrandingPreferenceManagerImplTest {
 
         Assert.assertSame(brandingPreferenceManagerImpl.resolveCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
                 LOGIN_SCREEN, DEFAULT_LOCALE), resolved);
+    }
+
+    @Test
+    public void testDeleteAllCustomTextWithInvalidTypeDoesNotDeleteOrgCustomText() throws Exception {
+
+        setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+        brandingPreferenceManagerImpl.addCustomText(buildCustomText(ORGANIZATION_TYPE,
+                SAMPLE_TENANT_DOMAIN_NAME_ABC, LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+        try {
+            // Unknown types, including a lowercase app type, are rejected instead of deleting the org custom text.
+            for (String invalidType : new String[]{null, "app", "INVALID"}) {
+                assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                        .deleteAllCustomText(invalidType, SAMPLE_APPLICATION_ID_3));
+            }
+            Assert.assertNotNull(brandingPreferenceManagerImpl.getCustomText(ORGANIZATION_TYPE,
+                    SAMPLE_TENANT_DOMAIN_NAME_ABC, LOGIN_SCREEN, DEFAULT_LOCALE));
+
+            // The CUSTOM type deletes the org custom text, same as the ORG type.
+            brandingPreferenceManagerImpl.deleteAllCustomText(CUSTOM_TYPE, SAMPLE_TENANT_DOMAIN_NAME_ABC);
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceManagerImpl
+                    .getCustomText(ORGANIZATION_TYPE, SAMPLE_TENANT_DOMAIN_NAME_ABC, LOGIN_SCREEN, DEFAULT_LOCALE));
+        } finally {
+            try {
+                brandingPreferenceManagerImpl.deleteAllCustomText();
+            } catch (BrandingPreferenceMgtClientException e) {
+                // Already deleted.
+            }
+        }
+    }
+
+    @Test
+    public void testDeleteAllAppCustomTextClearsCacheOnPartialFailure() throws Exception {
+
+        ConfigurationManager configurationManager =
+                BrandingPreferenceManagerComponentDataHolder.getInstance().getConfigurationManager();
+        try (MockedStatic<OrganizationManagementUtil> organizationManagementUtil =
+                     mockStatic(OrganizationManagementUtil.class)) {
+            organizationManagementUtil.when(() -> OrganizationManagementUtil.isOrganization(anyString()))
+                    .thenReturn(false);
+            setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+            brandingPreferenceManagerImpl.addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                    LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+            brandingPreferenceManagerImpl.addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                    LOGIN_SCREEN, FRENCH_LOCALE, "sample-text-customization-2.json"));
+
+            // The first resource is deleted and deleting the second resource fails.
+            ConfigurationManager failingConfigurationManager = spy(configurationManager);
+            AtomicInteger deleteCount = new AtomicInteger();
+            doAnswer(invocation -> {
+                if (deleteCount.incrementAndGet() > 1) {
+                    throw new ConfigurationManagementException("Error while deleting.", "CONFIGM_00000");
+                }
+                return invocation.callRealMethod();
+            }).when(failingConfigurationManager).deleteResource(anyString(), anyString());
+            BrandingPreferenceManagerComponentDataHolder.getInstance()
+                    .setConfigurationManager(failingConfigurationManager);
+
+            assertThrows(BrandingPreferenceMgtServerException.class, () -> brandingPreferenceManagerImpl
+                    .deleteAllCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3));
+            // The cache is still cleared since a resource was deleted: 2 adds and the partial delete.
+            verify(resolver, times(3)).clearAppCustomTextResolverCacheHierarchy(SAMPLE_TENANT_DOMAIN_NAME_ABC);
+        } finally {
+            BrandingPreferenceManagerComponentDataHolder.getInstance().setConfigurationManager(configurationManager);
+            for (String locale : new String[]{DEFAULT_LOCALE, FRENCH_LOCALE}) {
+                try {
+                    brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                            LOGIN_SCREEN, locale);
+                } catch (BrandingPreferenceMgtClientException e) {
+                    // Already deleted.
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testDeleteAllAppCustomTextDoesNotClearCacheWhenNothingIsDeleted() throws Exception {
+
+        ConfigurationManager configurationManager =
+                BrandingPreferenceManagerComponentDataHolder.getInstance().getConfigurationManager();
+        try (MockedStatic<OrganizationManagementUtil> organizationManagementUtil =
+                     mockStatic(OrganizationManagementUtil.class)) {
+            organizationManagementUtil.when(() -> OrganizationManagementUtil.isOrganization(anyString()))
+                    .thenReturn(false);
+            setCarbonContextForTenant(SAMPLE_TENANT_DOMAIN_NAME_ABC, SAMPLE_TENANT_ID_ABC);
+            brandingPreferenceManagerImpl.addCustomText(buildCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3,
+                    LOGIN_SCREEN, DEFAULT_LOCALE, "sample-text-customization-1.json"));
+
+            ConfigurationManager failingConfigurationManager = spy(configurationManager);
+            doThrow(new ConfigurationManagementException("Error while deleting.", "CONFIGM_00000"))
+                    .when(failingConfigurationManager).deleteResource(anyString(), anyString());
+            BrandingPreferenceManagerComponentDataHolder.getInstance()
+                    .setConfigurationManager(failingConfigurationManager);
+
+            assertThrows(BrandingPreferenceMgtServerException.class, () -> brandingPreferenceManagerImpl
+                    .deleteAllCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3));
+            // Only the add cleared the cache.
+            verify(resolver, times(1)).clearAppCustomTextResolverCacheHierarchy(SAMPLE_TENANT_DOMAIN_NAME_ABC);
+        } finally {
+            BrandingPreferenceManagerComponentDataHolder.getInstance().setConfigurationManager(configurationManager);
+            brandingPreferenceManagerImpl.deleteCustomText(APPLICATION_TYPE, SAMPLE_APPLICATION_ID_3, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+        }
     }
 
     private CustomText buildCustomText(String type, String name, String screen, String locale, String file)

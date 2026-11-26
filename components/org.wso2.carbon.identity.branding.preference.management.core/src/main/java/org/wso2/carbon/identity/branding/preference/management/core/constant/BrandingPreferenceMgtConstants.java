@@ -170,7 +170,8 @@ public class BrandingPreferenceMgtConstants {
                 "Error while getting app-level custom text preference configurations for application id: %s " +
                         "in tenant: %s."),
         ERROR_CODE_INVALID_CUSTOM_TEXT_APPLICATION("BRANDINGM_00052",
-                "A valid application identifier is required for app-level custom text preferences in tenant: %s.");
+                "A valid application identifier is required for app-level custom text preferences in tenant: %s."),
+        ERROR_CODE_INVALID_CUSTOM_TEXT_TYPE("BRANDINGM_00053", "Invalid custom text type: %s for tenant: %s.");
 
         private final String code;
         private final String message;

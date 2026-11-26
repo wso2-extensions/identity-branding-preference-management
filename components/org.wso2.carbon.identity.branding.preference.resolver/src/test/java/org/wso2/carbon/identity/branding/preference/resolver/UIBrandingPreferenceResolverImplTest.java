@@ -28,6 +28,7 @@ import org.mockito.MockedStatic;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import org.wso2.carbon.base.CarbonBaseConstants;
 import org.wso2.carbon.context.PrivilegedCarbonContext;
@@ -100,6 +101,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.MockitoAnnotations.openMocks;
 import static org.testng.Assert.assertThrows;
+import static org.testng.Assert.expectThrows;
 import static org.wso2.carbon.base.MultitenantConstants.SUPER_TENANT_DOMAIN_NAME;
 import static org.wso2.carbon.base.MultitenantConstants.SUPER_TENANT_ID;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_BRANDING_RESOURCE_TYPE;
@@ -107,6 +109,7 @@ import static org.wso2.carbon.identity.branding.preference.management.core.const
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_RESOURCE_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TEXT_RESOURCE_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.DEFAULT_LOCALE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ORGANIZATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCE_NAME_SEPARATOR;
@@ -1425,11 +1428,14 @@ public class UIBrandingPreferenceResolverImplTest {
         try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
             mockOSGiDataHolder(mockedOSGiDataHolder);
             setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
-            when(organizationManager.getAncestorOrganizationIds(CHILD_ORG_ID))
-                    .thenThrow(new OrganizationManagementServerException("error", "error"));
+            OrganizationManagementServerException cause = new OrganizationManagementServerException("error", "error");
+            when(organizationManager.getAncestorOrganizationIds(CHILD_ORG_ID)).thenThrow(cause);
 
-            assertThrows(BrandingPreferenceMgtServerException.class, () -> brandingPreferenceResolver
-                    .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            BrandingPreferenceMgtServerException exception = expectThrows(BrandingPreferenceMgtServerException.class,
+                    () -> brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN,
+                            DEFAULT_LOCALE));
+            // The root cause is kept in the server exception.
+            Assert.assertSame(exception.getCause(), cause);
             verify(textCustomizedAppCache, never()).addToCacheOnRead(any(), any(), anyString());
         }
     }
@@ -1447,6 +1453,34 @@ public class UIBrandingPreferenceResolverImplTest {
             assertThrows(BrandingPreferenceMgtServerException.class, () -> brandingPreferenceResolver
                     .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
             verify(textCustomizedAppCache, never()).addToCacheOnRead(any(), any(), anyString());
+        }
+    }
+
+    @DataProvider(name = "orgCustomTextTypeDataProvider")
+    public Object[][] orgCustomTextTypeDataProvider() {
+
+        return new Object[][]{
+                {ORGANIZATION_TYPE},
+                {CUSTOM_TYPE}
+        };
+    }
+
+    @Test(dataProvider = "orgCustomTextTypeDataProvider")
+    public void testResolveOrgCustomTextKeepsRequestedTypeAsResolvedType(String type) throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(CHILD_ORG_ID, "sample-child-org-custom-text.json"));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(type, CHILD_ORG_ID,
+                    LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            Assert.assertEquals(resolvedCustomText.getType(), type);
+            Assert.assertEquals(resolvedCustomText.getResolvedFrom().getType(), type);
+            Assert.assertEquals(resolvedCustomText.getResolvedFrom().getOrganization(), CHILD_ORG_ID);
+            Assert.assertNull(resolvedCustomText.getResolvedFrom().getApplication());
         }
     }
 

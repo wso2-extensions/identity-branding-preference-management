@@ -66,6 +66,7 @@ import static org.wso2.carbon.identity.branding.preference.management.core.const
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_RESOURCE_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_URLS;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TEXT_RESOURCE_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_APPLICATION_NOT_FOUND;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_BRANDING_PREFERENCE_ALREADY_EXISTS;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_BRANDING_PREFERENCE_NOT_CONFIGURED;
@@ -87,10 +88,12 @@ import static org.wso2.carbon.identity.branding.preference.management.core.const
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_CUSTOM_TEXT_APPLICATION;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_CUSTOM_TEXT_PREFERENCE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_CUSTOM_TEXT_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_NOT_ALLOWED_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.JAVASCRIPT;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.NEW_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.OLD_BRANDING_PREFERENCE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ORGANIZATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.PRE_ADD_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.PRE_UPDATE_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCES_NOT_EXISTS_ERROR_CODE;
@@ -510,12 +513,15 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
     @Override
     public void deleteAllCustomText(String type, String name) throws BrandingPreferenceMgtException {
 
-        if (!APPLICATION_TYPE.equals(type)) {
+        String tenantDomain = getTenantDomain();
+        if (ORGANIZATION_TYPE.equals(type) || CUSTOM_TYPE.equals(type)) {
             deleteAllCustomText();
             return;
         }
+        if (!APPLICATION_TYPE.equals(type)) {
+            throw handleClientException(ERROR_CODE_INVALID_CUSTOM_TEXT_TYPE, type, tenantDomain);
+        }
 
-        String tenantDomain = getTenantDomain();
         validateCustomTextResourceIdentifier(type, name, tenantDomain);
         String resourceNamePrefix = BrandingPreferenceMgtUtils.getAppCustomTextResourceNamePrefix(name);
         try {
@@ -539,11 +545,19 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
             if (appResourceNames.isEmpty()) {
                 throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
             }
-            for (String resourceName : appResourceNames) {
-                getConfigurationManager().deleteResource(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceName);
+            boolean isAnyResourceDeleted = false;
+            try {
+                for (String resourceName : appResourceNames) {
+                    getConfigurationManager().deleteResource(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceName);
+                    isAnyResourceDeleted = true;
+                }
+            } finally {
+                /* Clear the app custom text resolver cache entries of the current tenant domain and its children
+                  even if only some of the resources were deleted, to avoid resolving deleted custom text. */
+                if (isAnyResourceDeleted) {
+                    getUIBrandingPreferenceResolver().clearAppCustomTextResolverCacheHierarchy(tenantDomain);
+                }
             }
-            // Clear the app custom text resolver cache entries of the current tenant domain and its children.
-            getUIBrandingPreferenceResolver().clearAppCustomTextResolverCacheHierarchy(tenantDomain);
         } catch (ConfigurationManagementException e) {
             throw handleServerException(ERROR_CODE_ERROR_BULK_DELETING_CUSTOM_TEXT_PREFERENCES, tenantDomain, e);
         }

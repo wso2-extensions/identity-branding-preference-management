@@ -840,7 +840,7 @@ public class UIBrandingPreferenceResolverImpl implements UIBrandingPreferenceRes
                 LOG.debug("Error while resolving app-level custom text for application: " + appId +
                         " in tenant: " + currentTenantDomain, e);
             }
-            throw handleServerException(ERROR_CODE_ERROR_GETTING_APP_CUSTOM_TEXT_PREFERENCE, appId,
+            throw handleServerException(ERROR_CODE_ERROR_GETTING_APP_CUSTOM_TEXT_PREFERENCE, e, appId,
                     currentTenantDomain);
         }
 
@@ -1325,8 +1325,11 @@ public class UIBrandingPreferenceResolverImpl implements UIBrandingPreferenceRes
                         " is retrieved successfully.");
             }
             String resolvedApplication = APPLICATION_TYPE.equals(sourceType) ? sourceAppId : null;
+            /* For app-level custom text, the resolved type is the type of the source (APP/ORG). For other types,
+              the requested type is kept as the resolved type for backward compatibility. */
+            String resolvedType = APPLICATION_TYPE.equals(type) ? sourceType : type;
 
-            return Optional.of(buildCustomText(inputStream, type, name, screen, locale, sourceType, tenantDomain,
+            return Optional.of(buildCustomText(inputStream, type, name, screen, locale, resolvedType, tenantDomain,
                     resolvedApplication));
         } catch (ConfigurationManagementException e) {
             if (!RESOURCE_NOT_EXISTS_ERROR_CODE.equals(e.getErrorCode())) {

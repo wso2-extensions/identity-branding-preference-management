@@ -320,6 +320,22 @@ public class BrandingPreferenceMgtUtils {
     }
 
     /**
+     * This method can be used to generate a BrandingPreferenceMgtServerException from
+     * BrandingPreferenceMgtConstants.ErrorMessages object with the cause and multiple data to replace.
+     *
+     * @param error BrandingPreferenceMgtConstants.ErrorMessages.
+     * @param e     Cause of the exception.
+     * @param data  Data to replace if message needs to be replaced.
+     * @return BrandingPreferenceMgtServerException.
+     */
+    public static BrandingPreferenceMgtServerException handleServerException(
+            BrandingPreferenceMgtConstants.ErrorMessages error, Throwable e, String... data) {
+
+        String message = populateMessageWithData(error, data);
+        return new BrandingPreferenceMgtServerException(message, error.getCode(), e);
+    }
+
+    /**
      * Get the configuration resource type used to store custom text preferences of the given type.
      *
      * @param type Custom text preference type (ORG/APP).
