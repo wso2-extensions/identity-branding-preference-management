@@ -41,6 +41,7 @@ import org.wso2.carbon.identity.configuration.mgt.core.ConfigurationManager;
 import org.wso2.carbon.identity.configuration.mgt.core.exception.ConfigurationManagementException;
 import org.wso2.carbon.identity.configuration.mgt.core.model.Resource;
 import org.wso2.carbon.identity.configuration.mgt.core.model.ResourceFile;
+import org.wso2.carbon.identity.configuration.mgt.core.model.Resources;
 import org.wso2.carbon.identity.core.util.JdbcUtils;
 import org.wso2.carbon.identity.event.IdentityEventException;
 import org.wso2.carbon.identity.event.event.Event;
@@ -59,11 +60,13 @@ import java.util.List;
 import java.util.Map;
 
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_BRANDING_RESOURCE_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_RESOURCE_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_URLS;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TEXT_RESOURCE_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_APPLICATION_NOT_FOUND;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_BRANDING_PREFERENCE_ALREADY_EXISTS;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_BRANDING_PREFERENCE_NOT_CONFIGURED;
@@ -83,11 +86,14 @@ import static org.wso2.carbon.identity.branding.preference.management.core.const
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_ERROR_UPDATING_CUSTOM_TEXT_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_ERROR_VALIDATING_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_BRANDING_PREFERENCE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_CUSTOM_TEXT_APPLICATION;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_CUSTOM_TEXT_PREFERENCE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_INVALID_CUSTOM_TEXT_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ErrorMessages.ERROR_CODE_NOT_ALLOWED_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.JAVASCRIPT;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.NEW_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.OLD_BRANDING_PREFERENCE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ORGANIZATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.PRE_ADD_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.PRE_UPDATE_BRANDING_PREFERENCE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCES_NOT_EXISTS_ERROR_CODE;
@@ -95,7 +101,6 @@ import static org.wso2.carbon.identity.branding.preference.management.core.const
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCE_NAME_SEPARATOR;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCE_NOT_EXISTS_ERROR_CODE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.TENANT_DOMAIN;
-import static org.wso2.carbon.identity.branding.preference.management.core.util.BrandingPreferenceMgtUtils.getFormattedLocale;
 import static org.wso2.carbon.identity.branding.preference.management.core.util.BrandingPreferenceMgtUtils.handleClientException;
 import static org.wso2.carbon.identity.branding.preference.management.core.util.BrandingPreferenceMgtUtils.handleServerException;
 
@@ -342,10 +347,13 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
     @Override
     public CustomText addCustomText(CustomText customText) throws BrandingPreferenceMgtException {
 
-        String resourceName = getResourceNameForCustomText(customText.getScreen(), customText.getLocale());
         String tenantDomain = getTenantDomain();
+        validateCustomTextResourceIdentifier(customText.getType(), customText.getName(), tenantDomain);
+        String resourceType = getCustomTextResourceType(customText.getType());
+        String resourceName = getResourceNameForCustomText(customText.getType(), customText.getName(),
+                customText.getScreen(), customText.getLocale());
         // Check whether a custom text resource already exists with the same name in the particular tenant to be added.
-        if (isResourceExists(CUSTOM_TEXT_RESOURCE_TYPE, resourceName)) {
+        if (isResourceExists(resourceType, resourceName)) {
             throw handleClientException(ERROR_CODE_CUSTOM_TEXT_ALREADY_EXISTS, tenantDomain);
         }
         String preferencesJSON = generatePreferencesJSONFromPreference(customText.getPreference());
@@ -355,9 +363,9 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
 
         try (InputStream inputStream = new ByteArrayInputStream(preferencesJSON.getBytes(StandardCharsets.UTF_8))) {
             Resource customTextPreferenceResource = buildResource(resourceName, inputStream);
-            getConfigurationManager().addResource(CUSTOM_TEXT_RESOURCE_TYPE, customTextPreferenceResource);
-            getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain,
-                    customText.getScreen(), customText.getLocale());
+            getConfigurationManager().addResource(resourceType, customTextPreferenceResource);
+            clearCustomTextResolverCacheHierarchy(customText.getType(), tenantDomain, customText.getScreen(),
+                    customText.getLocale());
         } catch (ConfigurationManagementException e) {
             if (RESOURCE_ALREADY_EXISTS_ERROR_CODE.equals(e.getErrorCode())) {
                 if (LOG.isDebugEnabled()) {
@@ -379,11 +387,13 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
     public CustomText getCustomText(String type, String name, String screen, String locale)
             throws BrandingPreferenceMgtException {
 
-        String resourceName = getResourceNameForCustomText(screen, locale);
         String tenantDomain = getTenantDomain();
+        validateCustomTextResourceIdentifier(type, name, tenantDomain);
+        String resourceType = getCustomTextResourceType(type);
+        String resourceName = getResourceNameForCustomText(type, name, screen, locale);
         try {
             List<ResourceFile> resourceFiles =
-                    getConfigurationManager().getFiles(CUSTOM_TEXT_RESOURCE_TYPE, resourceName);
+                    getConfigurationManager().getFiles(resourceType, resourceName);
             if (resourceFiles.isEmpty()) {
                 throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
             }
@@ -392,7 +402,7 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
             }
 
             InputStream inputStream = getConfigurationManager().getFileById
-                    (CUSTOM_TEXT_RESOURCE_TYPE, resourceName, resourceFiles.get(0).getId());
+                    (resourceType, resourceName, resourceFiles.get(0).getId());
             if (inputStream == null) {
                 throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
             }
@@ -424,10 +434,13 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
     public CustomText replaceCustomText(CustomText customText)
             throws BrandingPreferenceMgtException {
 
-        String resourceName = getResourceNameForCustomText(customText.getScreen(), customText.getLocale());
         String tenantDomain = getTenantDomain();
+        validateCustomTextResourceIdentifier(customText.getType(), customText.getName(), tenantDomain);
+        String resourceType = getCustomTextResourceType(customText.getType());
+        String resourceName = getResourceNameForCustomText(customText.getType(), customText.getName(),
+                customText.getScreen(), customText.getLocale());
         // Check whether the custom text resource exists in the particular tenant.
-        if (!isResourceExists(CUSTOM_TEXT_RESOURCE_TYPE, resourceName)) {
+        if (!isResourceExists(resourceType, resourceName)) {
             throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
         }
 
@@ -438,7 +451,7 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
 
         try (InputStream inputStream = new ByteArrayInputStream(preferencesJSON.getBytes(StandardCharsets.UTF_8))) {
             Resource customTextResource = buildResource(resourceName, inputStream);
-            getConfigurationManager().replaceResource(CUSTOM_TEXT_RESOURCE_TYPE, customTextResource);
+            getConfigurationManager().replaceResource(resourceType, customTextResource);
         } catch (ConfigurationManagementException | IOException e) {
             throw handleServerException(ERROR_CODE_ERROR_UPDATING_CUSTOM_TEXT_PREFERENCE, tenantDomain, e);
         }
@@ -452,16 +465,18 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
     public void deleteCustomText(String type, String name, String screen, String locale)
             throws BrandingPreferenceMgtException {
 
-        String resourceName = getResourceNameForCustomText(screen, locale);
         String tenantDomain = getTenantDomain();
+        validateCustomTextResourceIdentifier(type, name, tenantDomain);
+        String resourceType = getCustomTextResourceType(type);
+        String resourceName = getResourceNameForCustomText(type, name, screen, locale);
         // Check whether the custom text resource exists in the particular tenant.
-        if (!isResourceExists(CUSTOM_TEXT_RESOURCE_TYPE, resourceName)) {
+        if (!isResourceExists(resourceType, resourceName)) {
             throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
         }
 
         try {
-            getConfigurationManager().deleteResource(CUSTOM_TEXT_RESOURCE_TYPE, resourceName);
-            getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain, screen, locale);
+            getConfigurationManager().deleteResource(resourceType, resourceName);
+            clearCustomTextResolverCacheHierarchy(type, tenantDomain, screen, locale);
         } catch (ConfigurationManagementException e) {
             throw handleServerException(ERROR_CODE_ERROR_DELETING_CUSTOM_TEXT_PREFERENCE, tenantDomain);
         }
@@ -493,6 +508,83 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
         if (LOG.isDebugEnabled()) {
             LOG.debug("Custom text preferences for tenant: " + tenantDomain + " deleted successfully.");
         }
+    }
+
+    @Override
+    public void deleteAllCustomText(String type, String name) throws BrandingPreferenceMgtException {
+
+        String tenantDomain = getTenantDomain();
+        if (ORGANIZATION_TYPE.equals(type) || CUSTOM_TYPE.equals(type)) {
+            deleteAllCustomText();
+            return;
+        }
+        if (!APPLICATION_TYPE.equals(type)) {
+            throw handleClientException(ERROR_CODE_INVALID_CUSTOM_TEXT_TYPE, type, tenantDomain);
+        }
+
+        validateCustomTextResourceIdentifier(type, name, tenantDomain);
+        String resourceNamePrefix = BrandingPreferenceMgtUtils.getAppCustomTextResourceNamePrefix(name);
+        try {
+            Resources resources;
+            try {
+                resources = getConfigurationManager().getResourcesByType(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE);
+            } catch (ConfigurationManagementException e) {
+                if (RESOURCES_NOT_EXISTS_ERROR_CODE.equals(e.getErrorCode())) {
+                    throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
+                }
+                throw e;
+            }
+            List<String> appResourceNames = new ArrayList<>();
+            if (resources != null && resources.getResources() != null) {
+                for (Resource resource : resources.getResources()) {
+                    if (resource != null && StringUtils.startsWith(resource.getResourceName(), resourceNamePrefix)) {
+                        appResourceNames.add(resource.getResourceName());
+                    }
+                }
+            }
+            if (appResourceNames.isEmpty()) {
+                throw handleClientException(ERROR_CODE_CUSTOM_TEXT_PREFERENCE_NOT_EXISTS, tenantDomain);
+            }
+            boolean isAnyResourceDeleted = false;
+            try {
+                for (String resourceName : appResourceNames) {
+                    getConfigurationManager().deleteResource(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceName);
+                    isAnyResourceDeleted = true;
+                }
+            } finally {
+                /* Clear the app custom text resolver cache entries of the current tenant domain and its children
+                  even if only some of the resources were deleted, to avoid resolving deleted custom text. */
+                if (isAnyResourceDeleted) {
+                    getUIBrandingPreferenceResolver().clearAppCustomTextResolverCacheHierarchy(tenantDomain);
+                }
+            }
+        } catch (ConfigurationManagementException e) {
+            throw handleServerException(ERROR_CODE_ERROR_BULK_DELETING_CUSTOM_TEXT_PREFERENCES, tenantDomain, e);
+        }
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("Custom text preferences of application: " + name + " in tenant: " + tenantDomain +
+                    " deleted successfully.");
+        }
+    }
+
+    /**
+     * Clear the custom text resolver caches affected by a custom text change. Application custom text changes only
+     * affect the application custom text resolution, while organization custom text changes affect both.
+     *
+     * @param type         Type of the changed custom text.
+     * @param tenantDomain Tenant domain of the changed custom text.
+     * @param screen       Screen of the changed custom text.
+     * @param locale       Locale of the changed custom text.
+     * @throws BrandingPreferenceMgtException if an error occurred while clearing the caches.
+     */
+    private void clearCustomTextResolverCacheHierarchy(String type, String tenantDomain, String screen,
+                                                       String locale) throws BrandingPreferenceMgtException {
+
+        if (APPLICATION_TYPE.equals(type)) {
+            getUIBrandingPreferenceResolver().clearAppCustomTextResolverCacheHierarchy(tenantDomain);
+            return;
+        }
+        getUIBrandingPreferenceResolver().clearCustomTextResolverCacheHierarchy(tenantDomain, screen, locale);
     }
 
     /**
@@ -637,14 +729,42 @@ public class BrandingPreferenceManagerImpl implements BrandingPreferenceManager 
     /**
      * Generate and return resource name of the custom text resource.
      *
+     * @param type   Type of the custom text preference.
+     * @param name   Application ID for the APP type.
      * @param screen Screen name where the custom texts need to be applied.
      * @param locale Language preference.
      * @return resource name for the custom text preference.
      */
-    private String getResourceNameForCustomText(String screen, String locale) {
+    private String getResourceNameForCustomText(String type, String name, String screen, String locale) {
 
-        String formattedLocale = getFormattedLocale(locale);
-        return StringUtils.upperCase(screen) + RESOURCE_NAME_SEPARATOR + StringUtils.lowerCase(formattedLocale);
+        return BrandingPreferenceMgtUtils.getCustomTextResourceName(type, name, screen, locale);
+    }
+
+    /**
+     * Return the configuration resource type of the custom text preference.
+     *
+     * @param type Type of the custom text preference.
+     * @return Resource type.
+     */
+    private String getCustomTextResourceType(String type) {
+
+        return BrandingPreferenceMgtUtils.getCustomTextResourceType(type);
+    }
+
+    /**
+     * Validate the identifier of an app-level custom text preference.
+     *
+     * @param type         Type of the custom text preference.
+     * @param name         Application ID for the APP type.
+     * @param tenantDomain Tenant domain.
+     * @throws BrandingPreferenceMgtClientException if the application identifier is invalid.
+     */
+    private void validateCustomTextResourceIdentifier(String type, String name, String tenantDomain)
+            throws BrandingPreferenceMgtClientException {
+
+        if (APPLICATION_TYPE.equals(type) && (StringUtils.isBlank(name) || !isApplicationExists(name, tenantDomain))) {
+            throw handleClientException(ERROR_CODE_INVALID_CUSTOM_TEXT_APPLICATION, tenantDomain);
+        }
     }
 
     /**

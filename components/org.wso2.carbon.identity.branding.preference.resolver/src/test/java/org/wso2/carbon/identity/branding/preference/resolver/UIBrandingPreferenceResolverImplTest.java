@@ -22,11 +22,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang.StringUtils;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import org.wso2.carbon.base.CarbonBaseConstants;
 import org.wso2.carbon.context.PrivilegedCarbonContext;
@@ -44,6 +46,9 @@ import org.wso2.carbon.identity.branding.preference.resolver.cache.BrandedAppCac
 import org.wso2.carbon.identity.branding.preference.resolver.cache.BrandedAppCacheEntry;
 import org.wso2.carbon.identity.branding.preference.resolver.cache.BrandedAppCacheKey;
 import org.wso2.carbon.identity.branding.preference.resolver.cache.BrandedOrgCache;
+import org.wso2.carbon.identity.branding.preference.resolver.cache.TextCustomizedAppCache;
+import org.wso2.carbon.identity.branding.preference.resolver.cache.TextCustomizedAppCacheEntry;
+import org.wso2.carbon.identity.branding.preference.resolver.cache.TextCustomizedAppCacheKey;
 import org.wso2.carbon.identity.branding.preference.resolver.cache.TextCustomizedOrgCache;
 import org.wso2.carbon.identity.branding.preference.resolver.internal.BrandingResolverComponentDataHolder;
 import org.wso2.carbon.identity.common.testng.realm.InMemoryRealmService;
@@ -57,6 +62,9 @@ import org.wso2.carbon.identity.event.services.IdentityEventService;
 import org.wso2.carbon.identity.organization.management.application.OrgApplicationManager;
 import org.wso2.carbon.identity.organization.management.service.OrganizationManager;
 import org.wso2.carbon.identity.organization.management.service.exception.OrganizationManagementException;
+import org.wso2.carbon.identity.organization.management.service.exception.OrganizationManagementServerException;
+import org.wso2.carbon.identity.organization.management.service.model.BasicOrganization;
+import org.wso2.carbon.identity.organization.management.service.util.Utils;
 import org.wso2.carbon.user.api.TenantManager;
 import org.wso2.carbon.user.api.UserRealmService;
 import org.wso2.carbon.user.core.UserStoreException;
@@ -70,6 +78,7 @@ import java.nio.charset.Charset;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,19 +86,30 @@ import java.util.Map;
 import javax.sql.DataSource;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.MockitoAnnotations.openMocks;
 import static org.testng.Assert.assertThrows;
+import static org.testng.Assert.expectThrows;
+import static org.wso2.carbon.base.MultitenantConstants.SUPER_TENANT_DOMAIN_NAME;
+import static org.wso2.carbon.base.MultitenantConstants.SUPER_TENANT_ID;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_BRANDING_RESOURCE_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.APPLICATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.BRANDING_RESOURCE_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TEXT_RESOURCE_TYPE;
+import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.CUSTOM_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.DEFAULT_LOCALE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.ORGANIZATION_TYPE;
 import static org.wso2.carbon.identity.branding.preference.management.core.constant.BrandingPreferenceMgtConstants.RESOURCE_NAME_SEPARATOR;
@@ -115,6 +135,8 @@ public class UIBrandingPreferenceResolverImplTest {
     @Mock
     private TextCustomizedOrgCache textCustomizedOrgCache;
     @Mock
+    private TextCustomizedAppCache textCustomizedAppCache;
+    @Mock
     private CustomContentPersistentDAO customContentPersistentDAO;
     @Mock
     private Connection connection;
@@ -134,6 +156,7 @@ public class UIBrandingPreferenceResolverImplTest {
     private static final String CHILD_APP_ID = "42ef1d92-add6-449b-8a3c-fc308d2a4eac";
     private static final String CHILD_ORG_ID = "30b701c6-e309-4241-b047-0c299c45d1a0";
     private static final int CHILD_TENANT_ID = 3;
+    private static final String LOGIN_SCREEN = "login";
 
     @BeforeMethod
     public void setUp() throws Exception {
@@ -158,7 +181,8 @@ public class UIBrandingPreferenceResolverImplTest {
         doNothing().when(identityEventService).handleEvent(any(Event.class));
 
         brandingPreferenceResolver =
-                new UIBrandingPreferenceResolverImpl(brandedOrgCache, brandedAppCache, textCustomizedOrgCache);
+                new UIBrandingPreferenceResolverImpl(brandedOrgCache, brandedAppCache, textCustomizedOrgCache,
+                        textCustomizedAppCache);
     }
 
     @AfterMethod
@@ -936,6 +960,554 @@ public class UIBrandingPreferenceResolverImplTest {
         }
     }
 
+    @Test
+    public void testResolveAppCustomTextFromCurrentAppCustomText() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            String resourceFileName = "sample-child-app-custom-text.json";
+            mockBrandingPreferenceRetrieval(getAppCustomTextResourceName(CHILD_APP_ID),
+                    "a1356f5e-e10b-49f2-87a6-f7f48e164374", APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceFileName);
+            // Org custom text is also available, but the app custom text should take precedence.
+            mockBrandingPreferenceRetrieval(getOrgCustomTextResourceName(), "a2356f5e-e10b-49f2-87a6-f7f48e164374",
+                    CUSTOM_TEXT_RESOURCE_TYPE, "sample-child-org-custom-text.json");
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, CHILD_ORG_ID, CHILD_APP_ID,
+                    resourceFileName);
+            verify(textCustomizedAppCache).addToCacheOnRead(any(TextCustomizedAppCacheKey.class),
+                    any(TextCustomizedAppCacheEntry.class), eq(CHILD_ORG_ID));
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromCurrentOrgCustomText() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            String resourceFileName = "sample-child-org-custom-text.json";
+            mockBrandingPreferenceRetrieval(getOrgCustomTextResourceName(), "b1356f5e-e10b-49f2-87a6-f7f48e164374",
+                    CUSTOM_TEXT_RESOURCE_TYPE, resourceFileName);
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, ORGANIZATION_TYPE, CHILD_ORG_ID, null, resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromParentAppCustomText() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgIdAndAppIdRetrieval();
+            when(organizationManager.resolveTenantDomain(PARENT_ORG_ID)).thenReturn(PARENT_ORG_ID);
+            when(organizationManager.getOrganizationDepthInHierarchy(PARENT_ORG_ID)).thenReturn(1);
+
+            String resourceFileName = "sample-parent-app-custom-text.json";
+            mockBrandingPreferenceRetrieval(getAppCustomTextResourceName(PARENT_APP_ID),
+                    "c1356f5e-e10b-49f2-87a6-f7f48e164374", APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceFileName);
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, PARENT_ORG_ID, PARENT_APP_ID,
+                    resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromParentOrgCustomText() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgIdAndAppIdRetrieval();
+            when(organizationManager.resolveTenantDomain(PARENT_ORG_ID)).thenReturn(PARENT_ORG_ID);
+            when(organizationManager.getOrganizationDepthInHierarchy(PARENT_ORG_ID)).thenReturn(1);
+
+            String resourceFileName = "sample-parent-org-custom-text.json";
+            mockBrandingPreferenceRetrieval(getOrgCustomTextResourceName(), "d1356f5e-e10b-49f2-87a6-f7f48e164374",
+                    CUSTOM_TEXT_RESOURCE_TYPE, resourceFileName);
+            // The org custom text is only available in the parent org.
+            when(configurationManager.getFiles(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName()))
+                    .thenAnswer(invocation -> PARENT_ORG_ID.equals(PrivilegedCarbonContext
+                            .getThreadLocalCarbonContext().getTenantDomain()) ?
+                            getResourceFiles(getOrgCustomTextResourceName(), "d1356f5e-e10b-49f2-87a6-f7f48e164374",
+                                    CUSTOM_TEXT_RESOURCE_TYPE) : new ArrayList<>());
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, ORGANIZATION_TYPE, PARENT_ORG_ID, null, resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextWhenNoCustomTextAvailable() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgIdAndAppIdRetrieval();
+            when(organizationManager.resolveTenantDomain(PARENT_ORG_ID)).thenReturn(PARENT_ORG_ID);
+            when(organizationManager.getOrganizationDepthInHierarchy(PARENT_ORG_ID)).thenReturn(1);
+            when(organizationManager.resolveTenantDomain(ROOT_ORG_ID)).thenReturn(ROOT_TENANT_DOMAIN);
+            when(organizationManager.getOrganizationDepthInHierarchy(ROOT_ORG_ID)).thenReturn(0);
+
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            // The miss is cached to avoid resolving the hierarchy again.
+            verify(textCustomizedAppCache).addToCacheOnRead(any(TextCustomizedAppCacheKey.class),
+                    any(TextCustomizedAppCacheEntry.class), eq(CHILD_ORG_ID));
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromCache() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            when(textCustomizedAppCache.getValueFromCache(any(TextCustomizedAppCacheKey.class), eq(CHILD_ORG_ID)))
+                    .thenReturn(new TextCustomizedAppCacheEntry(PARENT_ORG_ID, PARENT_APP_ID, APPLICATION_TYPE));
+            String resourceFileName = "sample-parent-app-custom-text.json";
+            mockBrandingPreferenceRetrieval(getAppCustomTextResourceName(PARENT_APP_ID),
+                    "e1356f5e-e10b-49f2-87a6-f7f48e164374", APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, resourceFileName);
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, PARENT_ORG_ID, PARENT_APP_ID,
+                    resourceFileName);
+            // The hierarchy is not traversed when the resolved source is available in the cache.
+            verify(organizationManager, never()).getAncestorOrganizationIds(anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextWithoutApplicationId() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, " ", LOGIN_SCREEN, DEFAULT_LOCALE));
+        }
+    }
+
+    @Test
+    public void testClearCustomTextResolverCacheHierarchyClearsAppCustomTextCache() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            brandingPreferenceResolver.clearCustomTextResolverCacheHierarchy(CHILD_ORG_ID, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+
+            verify(textCustomizedAppCache).clear(CHILD_ORG_ID);
+        }
+    }
+
+    @Test
+    public void testClearAppCustomTextResolverCacheHierarchyClearsOnlyAppCustomTextCache() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(PARENT_ORG_ID, PARENT_TENANT_ID, PARENT_ORG_ID);
+            BasicOrganization childOrganization = new BasicOrganization();
+            childOrganization.setId(CHILD_ORG_ID);
+            childOrganization.setCreated("2026-01-01T00:00:00Z");
+            when(organizationManager.getOrganizations(anyInt(), any(), any(), any(), any(), anyBoolean()))
+                    .thenReturn(Collections.singletonList(childOrganization))
+                    .thenReturn(Collections.emptyList());
+            when(organizationManager.resolveTenantDomain(CHILD_ORG_ID)).thenReturn(CHILD_ORG_ID);
+
+            brandingPreferenceResolver.clearAppCustomTextResolverCacheHierarchy(PARENT_ORG_ID);
+
+            verify(textCustomizedAppCache).clear(PARENT_ORG_ID);
+            // Child organizations are cleared asynchronously.
+            verify(textCustomizedAppCache, timeout(5000)).clear(CHILD_ORG_ID);
+            verify(textCustomizedOrgCache, never()).clear(anyString());
+            verify(textCustomizedOrgCache, never()).clearCacheEntry(any(), anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromRootAppCustomText() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+
+            String resourceFileName = "sample-parent-app-custom-text.json";
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, getAppCustomTextResourceName(ROOT_APP_ID),
+                    Collections.singletonMap(ROOT_TENANT_DOMAIN, resourceFileName));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, ROOT_TENANT_DOMAIN, ROOT_APP_ID,
+                    resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromRootOrgCustomText() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+
+            String resourceFileName = "sample-parent-org-custom-text.json";
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(ROOT_TENANT_DOMAIN, resourceFileName));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, ORGANIZATION_TYPE, ROOT_TENANT_DOMAIN, null,
+                    resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextPrefersSharedAppOverOrgInSameAncestor() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+
+            String resourceFileName = "sample-parent-app-custom-text.json";
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE,
+                    getAppCustomTextResourceName(PARENT_APP_ID),
+                    Collections.singletonMap(PARENT_ORG_ID, resourceFileName));
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(PARENT_ORG_ID, "sample-parent-org-custom-text.json"));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, PARENT_ORG_ID, PARENT_APP_ID,
+                    resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextPrefersCurrentOrgOverAncestorApp() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+
+            String resourceFileName = "sample-child-org-custom-text.json";
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(CHILD_ORG_ID, resourceFileName));
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE,
+                    getAppCustomTextResourceName(PARENT_APP_ID),
+                    Collections.singletonMap(PARENT_ORG_ID, "sample-parent-app-custom-text.json"));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            // The custom text of the current organization takes precedence over the ancestor applications.
+            assertResolvedCustomText(resolvedCustomText, ORGANIZATION_TYPE, CHILD_ORG_ID, null, resourceFileName);
+            verify(organizationManager, never()).getAncestorOrganizationIds(anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextSkipsAncestorWhereAppIsNotShared() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+            // The application is not shared with the parent organization.
+            Map<String, String> ancestorAppIds = new HashMap<>();
+            ancestorAppIds.put(CHILD_ORG_ID, CHILD_APP_ID);
+            ancestorAppIds.put(ROOT_ORG_ID, ROOT_APP_ID);
+            when(orgApplicationManager.getAncestorAppIds(CHILD_APP_ID, CHILD_ORG_ID)).thenReturn(ancestorAppIds);
+
+            String resourceFileName = "sample-parent-app-custom-text.json";
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, getAppCustomTextResourceName(ROOT_APP_ID),
+                    Collections.singletonMap(ROOT_TENANT_DOMAIN, resourceFileName));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, ROOT_TENANT_DOMAIN, ROOT_APP_ID,
+                    resourceFileName);
+            // The parent organization custom text is still checked even though the app is not shared with it.
+            verify(configurationManager, never()).getFiles(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE,
+                    getAppCustomTextResourceName(PARENT_APP_ID));
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextWhenAncestorAppIdsAreNotAvailable() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+            when(orgApplicationManager.getAncestorAppIds(CHILD_APP_ID, CHILD_ORG_ID)).thenReturn(null);
+
+            String resourceFileName = "sample-parent-org-custom-text.json";
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(PARENT_ORG_ID, resourceFileName));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, ORGANIZATION_TYPE, PARENT_ORG_ID, null, resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextStopsAtSubOrgStartLevel() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class);
+             MockedStatic<Utils> mockedUtils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+            // Sub organizations start from level 2. Hence the root organization at depth 0 is not considered.
+            mockedUtils.when(Utils::getSubOrgStartLevel).thenReturn(2);
+
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE, getAppCustomTextResourceName(ROOT_APP_ID),
+                    Collections.singletonMap(ROOT_TENANT_DOMAIN, "sample-parent-app-custom-text.json"));
+
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            verify(organizationManager, never()).resolveTenantDomain(ROOT_ORG_ID);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextIncludesAncestorAtSubOrgStartLevel() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class);
+             MockedStatic<Utils> mockedUtils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+            // Sub organizations start from level 2. Hence the parent organization at depth 1 is the root organization.
+            mockedUtils.when(Utils::getSubOrgStartLevel).thenReturn(2);
+
+            String resourceFileName = "sample-parent-app-custom-text.json";
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE,
+                    getAppCustomTextResourceName(PARENT_APP_ID),
+                    Collections.singletonMap(PARENT_ORG_ID, resourceFileName));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, APPLICATION_TYPE, PARENT_ORG_ID, PARENT_APP_ID,
+                    resourceFileName);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextCachesResolvedSource() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockAncestorOrgHierarchy();
+            mockCustomTextInTenants(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE,
+                    getAppCustomTextResourceName(PARENT_APP_ID),
+                    Collections.singletonMap(PARENT_ORG_ID, "sample-parent-app-custom-text.json"));
+
+            brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN,
+                    DEFAULT_LOCALE);
+
+            ArgumentCaptor<TextCustomizedAppCacheKey> keyCaptor =
+                    ArgumentCaptor.forClass(TextCustomizedAppCacheKey.class);
+            ArgumentCaptor<TextCustomizedAppCacheEntry> entryCaptor =
+                    ArgumentCaptor.forClass(TextCustomizedAppCacheEntry.class);
+            verify(textCustomizedAppCache).addToCacheOnRead(keyCaptor.capture(), entryCaptor.capture(),
+                    eq(CHILD_ORG_ID));
+            // The cache is keyed by the requested app and the resolved source is the shared app in the parent org.
+            Assert.assertEquals(keyCaptor.getValue(), new TextCustomizedAppCacheKey(CHILD_APP_ID,
+                    getOrgCustomTextResourceName()));
+            Assert.assertEquals(entryCaptor.getValue().getCustomTextResolvedTenant(), PARENT_ORG_ID);
+            Assert.assertEquals(entryCaptor.getValue().getCustomTextResolvedAppId(), PARENT_APP_ID);
+            Assert.assertEquals(entryCaptor.getValue().getResolvedCustomTextType(), APPLICATION_TYPE);
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromCacheWithOrgSource() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            when(textCustomizedAppCache.getValueFromCache(any(TextCustomizedAppCacheKey.class), eq(CHILD_ORG_ID)))
+                    .thenReturn(new TextCustomizedAppCacheEntry(PARENT_ORG_ID, null, ORGANIZATION_TYPE));
+            String resourceFileName = "sample-parent-org-custom-text.json";
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(PARENT_ORG_ID, resourceFileName));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE,
+                    CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            assertResolvedCustomText(resolvedCustomText, ORGANIZATION_TYPE, PARENT_ORG_ID, null, resourceFileName);
+            verify(organizationManager, never()).getAncestorOrganizationIds(anyString());
+            verify(textCustomizedAppCache, never()).addToCacheOnRead(any(), any(), anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextFromCacheWhenCachedSourceIsMissing() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+
+            when(textCustomizedAppCache.getValueFromCache(any(TextCustomizedAppCacheKey.class), eq(CHILD_ORG_ID)))
+                    .thenReturn(new TextCustomizedAppCacheEntry(CHILD_ORG_ID, CHILD_APP_ID, APPLICATION_TYPE));
+
+            // A cached miss returns not found without traversing the hierarchy again.
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            verify(organizationManager, never()).getAncestorOrganizationIds(anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextInRootOrganization() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(SUPER_TENANT_DOMAIN_NAME, SUPER_TENANT_ID, ROOT_ORG_ID);
+
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, ROOT_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            // The root organization has no ancestors to resolve from, and the miss is cached.
+            verify(organizationManager, never()).getAncestorOrganizationIds(anyString());
+            verify(textCustomizedAppCache).addToCacheOnRead(any(TextCustomizedAppCacheKey.class),
+                    any(TextCustomizedAppCacheEntry.class), eq(SUPER_TENANT_DOMAIN_NAME));
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextWhenOrganizationHasNoAncestors() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            when(organizationManager.getAncestorOrganizationIds(CHILD_ORG_ID))
+                    .thenReturn(Collections.singletonList(CHILD_ORG_ID));
+
+            assertThrows(BrandingPreferenceMgtClientException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            verify(orgApplicationManager, never()).getAncestorAppIds(anyString(), anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextThrowsServerExceptionWhenAncestorLookupFails() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            OrganizationManagementServerException cause = new OrganizationManagementServerException("error", "error");
+            when(organizationManager.getAncestorOrganizationIds(CHILD_ORG_ID)).thenThrow(cause);
+
+            BrandingPreferenceMgtServerException exception = expectThrows(BrandingPreferenceMgtServerException.class,
+                    () -> brandingPreferenceResolver.resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN,
+                            DEFAULT_LOCALE));
+            // The root cause is kept in the server exception.
+            Assert.assertSame(exception.getCause(), cause);
+            verify(textCustomizedAppCache, never()).addToCacheOnRead(any(), any(), anyString());
+        }
+    }
+
+    @Test
+    public void testResolveAppCustomTextThrowsServerExceptionWhenConfigStoreFails() throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            when(configurationManager.getFiles(APPLICATION_CUSTOM_TEXT_RESOURCE_TYPE,
+                    getAppCustomTextResourceName(CHILD_APP_ID)))
+                    .thenThrow(new ConfigurationManagementException("error", "CONFIGM_00001"));
+
+            assertThrows(BrandingPreferenceMgtServerException.class, () -> brandingPreferenceResolver
+                    .resolveCustomText(APPLICATION_TYPE, CHILD_APP_ID, LOGIN_SCREEN, DEFAULT_LOCALE));
+            verify(textCustomizedAppCache, never()).addToCacheOnRead(any(), any(), anyString());
+        }
+    }
+
+    @DataProvider(name = "orgCustomTextTypeDataProvider")
+    public Object[][] orgCustomTextTypeDataProvider() {
+
+        return new Object[][]{
+                {ORGANIZATION_TYPE},
+                {CUSTOM_TYPE}
+        };
+    }
+
+    @Test(dataProvider = "orgCustomTextTypeDataProvider")
+    public void testResolveOrgCustomTextKeepsRequestedTypeAsResolvedType(String type) throws Exception {
+
+        try (MockedStatic<OSGiDataHolder> mockedOSGiDataHolder = mockStatic(OSGiDataHolder.class)) {
+            mockOSGiDataHolder(mockedOSGiDataHolder);
+            setCarbonContextForTenant(CHILD_ORG_ID, CHILD_TENANT_ID, CHILD_ORG_ID);
+            mockCustomTextInTenants(CUSTOM_TEXT_RESOURCE_TYPE, getOrgCustomTextResourceName(),
+                    Collections.singletonMap(CHILD_ORG_ID, "sample-child-org-custom-text.json"));
+
+            CustomText resolvedCustomText = brandingPreferenceResolver.resolveCustomText(type, CHILD_ORG_ID,
+                    LOGIN_SCREEN, DEFAULT_LOCALE);
+
+            Assert.assertEquals(resolvedCustomText.getType(), type);
+            Assert.assertEquals(resolvedCustomText.getResolvedFrom().getType(), type);
+            Assert.assertEquals(resolvedCustomText.getResolvedFrom().getOrganization(), CHILD_ORG_ID);
+            Assert.assertNull(resolvedCustomText.getResolvedFrom().getApplication());
+        }
+    }
+
+    private void assertResolvedCustomText(CustomText resolvedCustomText, String resolvedType,
+                                          String resolvedOrganization, String resolvedApplication,
+                                          String resourceFileName) throws IOException {
+
+        Assert.assertEquals(resolvedCustomText.getType(), APPLICATION_TYPE);
+        Assert.assertEquals(resolvedCustomText.getName(), CHILD_APP_ID);
+        Assert.assertEquals(resolvedCustomText.getScreen(), LOGIN_SCREEN);
+        Assert.assertEquals(resolvedCustomText.getLocale(), DEFAULT_LOCALE);
+        Assert.assertEquals(resolvedCustomText.getResolvedFrom().getType(), resolvedType);
+        Assert.assertEquals(resolvedCustomText.getResolvedFrom().getOrganization(), resolvedOrganization);
+        Assert.assertEquals(resolvedCustomText.getResolvedFrom().getApplication(), resolvedApplication);
+        Assert.assertEquals(resolvedCustomText.getPreference(), getPreferenceFromFile(resourceFileName));
+    }
+
+    private String getAppCustomTextResourceName(String appId) {
+
+        return appId.toLowerCase() + RESOURCE_NAME_SEPARATOR + getOrgCustomTextResourceName();
+    }
+
+    private String getOrgCustomTextResourceName() {
+
+        return LOGIN_SCREEN.toUpperCase() + RESOURCE_NAME_SEPARATOR + DEFAULT_LOCALE.toLowerCase();
+    }
+
     private void mockOSGiDataHolder(MockedStatic<OSGiDataHolder> mockedOSGiDataHolder)
             throws Exception {
 
@@ -1030,6 +1602,42 @@ public class UIBrandingPreferenceResolverImplTest {
         }
 
         return stringBuilder.toString();
+    }
+
+    /**
+     * Mock the child, parent and root organization hierarchy with the application shared to all of them.
+     */
+    private void mockAncestorOrgHierarchy() throws OrganizationManagementException {
+
+        mockAncestorOrgIdAndAppIdRetrieval();
+        when(organizationManager.resolveTenantDomain(PARENT_ORG_ID)).thenReturn(PARENT_ORG_ID);
+        when(organizationManager.getOrganizationDepthInHierarchy(PARENT_ORG_ID)).thenReturn(1);
+        when(organizationManager.resolveTenantDomain(ROOT_ORG_ID)).thenReturn(ROOT_TENANT_DOMAIN);
+        when(organizationManager.getOrganizationDepthInHierarchy(ROOT_ORG_ID)).thenReturn(0);
+    }
+
+    /**
+     * Mock a custom text resource that is only available in the given tenant domains.
+     *
+     * @param resourceType      Resource type of the custom text.
+     * @param resourceName      Resource name of the custom text.
+     * @param tenantToResource  Map of the tenant domains that have the resource to the sample file of the resource.
+     */
+    private void mockCustomTextInTenants(String resourceType, String resourceName,
+                                         Map<String, String> tenantToResource)
+            throws ConfigurationManagementException {
+
+        when(configurationManager.getFiles(resourceType, resourceName)).thenAnswer(invocation -> {
+            String tenantDomain = PrivilegedCarbonContext.getThreadLocalCarbonContext().getTenantDomain();
+            return tenantToResource.containsKey(tenantDomain) ?
+                    getResourceFiles(resourceName, tenantDomain + "-" + resourceName, resourceType) :
+                    new ArrayList<>();
+        });
+        when(configurationManager.getFileById(eq(resourceType), eq(resourceName), anyString()))
+                .thenAnswer(invocation -> {
+                    String tenantDomain = PrivilegedCarbonContext.getThreadLocalCarbonContext().getTenantDomain();
+                    return FileUtils.openInputStream(new File(getSamplesPath(tenantToResource.get(tenantDomain))));
+                });
     }
 
     private static List<ResourceFile> getResourceFiles(String resourceName, String resourceId, String resourceType) {
